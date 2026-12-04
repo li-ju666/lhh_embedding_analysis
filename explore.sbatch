@@ -7,7 +7,7 @@
 #SBATCH --time=00:30:00
 #SBATCH --output=logs/%x-%j.out
 
-# Build the cluster explorer (out/explorer) from out/embed and out/embedding_stats.
+# Build the data for the cluster explorer (docs/data.js) from out/embed and out/embedding_stats.
 #   sbatch explore.sbatch
 # Runs on a GPU node only because that is where the Python environment works; no GPU is used.
 

@@ -31,7 +31,7 @@
   .seg button { border: 0; background: none; color: var(--text-primary); padding: 7px 14px; font: inherit; cursor: pointer; }
   .seg button + button { border-left: 1px solid var(--border); }
   .seg button[aria-pressed="true"] { background: var(--series-1); color: #fff; }
-  label.field { color: var(--text-secondary); display: inline-flex; gap: 8px; align-items: center; }
+  .field { color: var(--text-secondary); display: inline-flex; gap: 8px; align-items: center; }
   select, button.plain { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
   main { display: grid; grid-template-columns: minmax(420px, 1.05fr) minmax(380px, 1fr); gap: 16px; padding: 0 24px 24px; align-items: start; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
@@ -80,6 +80,7 @@
       <button data-view="caption" aria-pressed="false">Captions</button>
       <button data-view="joint" aria-pressed="false">Picture + caption</button>
     </div>
+    <span class="field">Number of clusters <span class="seg" id="kseg" role="group" aria-label="Number of clusters"></span></span>
     <label class="field">Cluster <select id="pick"></select></label>
     <button class="plain" id="prev" aria-label="Previous cluster">◀</button>
     <button class="plain" id="next" aria-label="Next cluster">▶</button>
@@ -113,9 +114,11 @@
 const $ = id => document.getElementById(id);
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const VIEW_NAMES = { panel: "pictures", caption: "captions", joint: "picture and caption together" };
-let D, view = "panel", V, selected = 0, order = [], shown = 0, hoverIdx = -1;
+let D, view = "panel", V, kNow, C, selected = 0, order = [], shown = 0, hoverIdx = -1;
 let scale = 1, tx = 0, ty = 0, size = 0, dpr = 1;
 let full = "crops";
+// Images come from the address in the data (e.g. a storage bucket), or else from folders next to this page.
+const imageURL = (book, page, big) => D.images ? `${D.images}/${encodeURIComponent(book)}/${page}.jpg` : `${big ? full : "thumbs"}/${book}/${page}.jpg`;
 const base = $("base"), over = $("over"), stage = $("stage"), tip = $("tip");
 
 
@@ -123,10 +126,14 @@ function init() {
   $("loading").hidden = true; $("app").hidden = false;
   $("sub").textContent = `${D.caption.length.toLocaleString()} panels from ${D.books.length} books, embedded with ${D.meta.model.split("/").slice(-1)[0]}. ` +
     `Each book's average has been removed before clustering, so clusters group panels across books rather than by book.`;
-  document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setView(b.dataset.view));
+  document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(b.dataset.view));
+  const ks = Object.keys(D.views.panel.ks).map(Number).sort((a, b) => a - b);
+  $("kseg").innerHTML = ks.map(k => `<button data-k="${k}" aria-pressed="false">${k}</button>`).join("");
+  document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => setK(+b.dataset.k));
+  kNow = ks[ks.length - 1];
   $("pick").onchange = e => select(+e.target.value);
-  $("prev").onclick = () => select((selected + V.clusters.length - 1) % V.clusters.length);
-  $("next").onclick = () => select((selected + 1) % V.clusters.length);
+  $("prev").onclick = () => select((selected + C.clusters.length - 1) % C.clusters.length);
+  $("next").onclick = () => select((selected + 1) % C.clusters.length);
   $("shuffle").onclick = () => fillGallery(true);
   $("more").onclick = () => addItems(24);
   new ResizeObserver(resize).observe(stage);
@@ -136,22 +143,28 @@ function init() {
   stage.addEventListener("pointerleave", () => { hoverIdx = -1; tip.style.display = "none"; drawOver(); });
   stage.addEventListener("dblclick", () => { resetZoom(); draw(); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
-  const probe = new Image(); probe.onerror = () => { full = "thumbs"; }; probe.src = `crops/${D.books[D.book[0]]}/${D.page[0]}.jpg`;
+  const probe = new Image(); if (!D.images) probe.onerror = () => { full = "thumbs"; }; probe.src = `crops/${D.books[D.book[0]]}/${D.page[0]}.jpg`;
   renderTables();
   setView("panel");
 }
 
 function setView(v) {
   view = v; V = D.views[v];
-  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === v));
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === v));
   $("maptitle").textContent = `Map of all panels, arranged by their ${VIEW_NAMES[v]}`;
-  $("pick").innerHTML = V.clusters.map((c, i) => `<option value="${i}">${i} · ${c.n} panels · ${c.words.slice(0, 3).join(" ")}</option>`).join("");
-  resetZoom(); select(0);
+  resetZoom(); setK(kNow);
+}
+
+function setK(k) {
+  kNow = k; C = V.ks[k];
+  document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.k === k));
+  $("pick").innerHTML = C.clusters.map((c, i) => `<option value="${i}">${i} · ${c.n} panels · ${c.words.slice(0, 3).join(" ")}</option>`).join("");
+  select(0);
 }
 
 function select(c) {
   selected = c; $("pick").value = c;
-  const info = V.clusters[c];
+  const info = C.clusters[c];
   $("ctitle").textContent = `Cluster ${c}`;
   $("cmeta").textContent = `${info.n} panels from ${info.books} books. Largest contributors: ` +
     info.top_books.map(([b, n]) => `${b} (${n})`).join(", ") + ". Typical caption fragments:";
@@ -161,7 +174,7 @@ function select(c) {
 
 function fillGallery(reshuffle) {
   order = [];
-  for (let i = 0; i < V.cluster.length; i++) if (V.cluster[i] === selected) order.push(i);
+  for (let i = 0; i < C.cluster.length; i++) if (C.cluster[i] === selected) order.push(i);
   let seed = reshuffle ? Math.floor(Math.random() * 1e9) : 12345 + selected;
   const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
@@ -173,8 +186,8 @@ function addItems(n) {
   for (const i of order.slice(shown, shown + n)) {
     const book = D.books[D.book[i]], page = D.page[i];
     const el = document.createElement("div"); el.className = "item";
-    const a = document.createElement("a"); a.href = `thumbs/${book}/${page}.jpg`; a.onclick = () => { a.href = `${full}/${book}/${page}.jpg`; }; a.target = "_blank"; a.rel = "noopener";
-    const img = document.createElement("img"); img.loading = "lazy"; img.src = `thumbs/${book}/${page}.jpg`; img.alt = `Panel from ${book}, page ${page}`;
+    const a = document.createElement("a"); a.href = imageURL(book, page, false); a.onclick = () => { a.href = imageURL(book, page, true); }; a.target = "_blank"; a.rel = "noopener";
+    const img = document.createElement("img"); img.loading = "lazy"; img.src = imageURL(book, page, false); img.alt = `Panel from ${book}, page ${page}`;
     a.appendChild(img);
     const cap = document.createElement("div"); cap.className = "cap"; cap.textContent = D.caption[i]; cap.title = D.caption[i];
     const src = document.createElement("div"); src.className = "src"; src.textContent = `${book} · page ${+page}`;
@@ -204,7 +217,7 @@ function draw() {
   if (!V || !size) return;
   const g = base.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = css("--surface-1"); g.fillRect(0, 0, size, size);
-  const X = V.x, Y = V.y, K = V.cluster, n = X.length;
+  const X = V.x, Y = V.y, K = C.cluster, n = X.length;
   g.fillStyle = css("--dot"); g.globalAlpha = 0.55;
   const r = Math.max(1.7, Math.min(3.5, 1.7 * Math.sqrt(scale)));
   for (let i = 0; i < n; i++) if (K[i] !== selected) g.fillRect(sx(X[i]) - r / 2, sy(Y[i]) - r / 2, r, r);
@@ -214,9 +227,9 @@ function draw() {
   // cluster numbers at their centres, skipping ones that would overlap
   g.globalAlpha = 1; g.textAlign = "center"; g.textBaseline = "middle";
   const boxes = [], labels = [], surf = css("--surface-1"), ink = css("--text-primary");
-  const ids = [selected, ...V.clusters.map((_, i) => i).filter(i => i !== selected)];
+  const ids = [selected, ...C.clusters.map((_, i) => i).filter(i => i !== selected)];
   for (const c of ids) {
-    const x = sx(V.clusters[c].cx), y = sy(V.clusters[c].cy), sel = c === selected;
+    const x = sx(C.clusters[c].cx), y = sy(C.clusters[c].cy), sel = c === selected;
     if (x < 0 || y < 0 || x > size || y > size) continue;
     g.font = `${sel ? "700 14px" : "600 11px"} system-ui, sans-serif`;
     const w = g.measureText(c).width + 8, h = sel ? 18 : 14, box = [x - w / 2, y - h / 2, w, h];
@@ -258,7 +271,7 @@ function onUp(e) {
   const d = drag; drag = null; stage.onpointerup = null;
   if (d && !d.moved) {
     const [px, py] = local(e), i = nearest(px, py, 9);
-    if (i >= 0) return select(V.cluster[i]);
+    if (i >= 0) return select(C.cluster[i]);
     let best = null, bd = 16 * 16;
     for (const l of V.labels) { const dd = (l.x - px) ** 2 + (l.y - py) ** 2; if (dd < bd) { bd = dd; best = l; } }
     if (best) select(best.c);
@@ -277,9 +290,9 @@ function onMove(e) {
   const book = D.books[D.book[i]], page = D.page[i];
   if (tip.dataset.i !== String(i)) {
     tip.dataset.i = i; tip.innerHTML = "";
-    const img = document.createElement("img"); img.src = `thumbs/${book}/${page}.jpg`; img.alt = "";
+    const img = document.createElement("img"); img.src = imageURL(book, page, false); img.alt = "";
     const cap = document.createElement("div"); cap.textContent = D.caption[i];
-    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${book} · page ${+page} · cluster ${V.cluster[i]}`;
+    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${book} · page ${+page} · cluster ${C.cluster[i]}`;
     tip.append(img, cap, meta);
   }
   tip.style.display = "block";

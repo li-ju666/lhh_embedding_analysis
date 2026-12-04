@@ -5,3 +5,7 @@ logs/
 # Python environments (built inside Slurm jobs) and caches
 .venv*/
 __pycache__/
+
+# local copies of the images for the explorer (the site loads them from R2)
+docs/thumbs/
+docs/crops
