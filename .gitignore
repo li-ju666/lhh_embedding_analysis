@@ -1,0 +1,7 @@
+# data, results and job logs
+out/
+logs/
+
+# Python environments (built inside Slurm jobs) and caches
+.venv*/
+__pycache__/

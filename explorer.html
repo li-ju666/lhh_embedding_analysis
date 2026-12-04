@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lianhuanhua cluster explorer</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e2e2de;
+    --text-primary: #191919; --text-secondary: #666666;
+    --dot: #8c8c8c; --series-1: #257de0; --hover: #191919; --chip: #eef2f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --border: #333333;
+      --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --dot: #7a7a7a; --series-1: #338ced; --hover: #ffffff; --chip: #23303f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  header { padding: 18px 24px 6px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0; }
+  p.sub { margin: 0; color: var(--text-secondary); max-width: 95ch; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; padding: 12px 24px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+  .seg button { border: 0; background: none; color: var(--text-primary); padding: 7px 14px; font: inherit; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--series-1); color: #fff; }
+  label.field { color: var(--text-secondary); display: inline-flex; gap: 8px; align-items: center; }
+  select, button.plain { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  main { display: grid; grid-template-columns: minmax(420px, 1.05fr) minmax(380px, 1fr); gap: 16px; padding: 0 24px 24px; align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .mapwrap { position: sticky; top: 12px; }
+  .legend { display: flex; gap: 18px; color: var(--text-secondary); font-size: 13px; margin: 6px 0 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  #stage { position: relative; width: 100%; aspect-ratio: 1 / 1; touch-action: none; cursor: crosshair; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; }
+  #tip { position: fixed; z-index: 10; pointer-events: none; display: none; width: 260px; background: var(--surface-1); color: var(--text-primary);
+         border: 1px solid var(--border); border-radius: 10px; padding: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); font-size: 12.5px; }
+  #tip img { display: block; max-width: 100%; max-height: 170px; margin: 0 auto 6px; border-radius: 4px; }
+  #tip .meta { color: var(--text-secondary); margin-top: 4px; }
+  .hint { color: var(--text-secondary); font-size: 12.5px; margin-top: 8px; }
+  .chead { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .cmeta { color: var(--text-secondary); margin: 2px 0 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .chips span { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .item { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-0); display: flex; flex-direction: column; }
+  .item a { display: block; background: #fff; text-align: center; }
+  .item img { max-width: 100%; height: 130px; object-fit: contain; display: block; margin: 0 auto; }
+  .item .cap { padding: 6px 8px 2px; font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .item .src { padding: 0 8px 7px; font-size: 11.5px; color: var(--text-secondary); overflow-wrap: anywhere; }
+  .item:hover { border-color: var(--series-1); }
+  .more { margin-top: 12px; display: flex; gap: 10px; align-items: center; color: var(--text-secondary); }
+  section.numbers { padding: 0 24px 40px; }
+  table { border-collapse: collapse; margin: 8px 0 4px; }
+  th, td { text-align: right; padding: 5px 14px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 600; }
+  .tables { display: flex; flex-wrap: wrap; gap: 28px; }
+  #loading { padding: 40px 24px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lianhuanhua cluster explorer</h1>
+  <p class="sub" id="sub"></p>
+</header>
+<div id="loading">Loading the map…</div>
+<div id="app" hidden>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="What the map and clusters are based on">
+      <button data-view="panel" aria-pressed="true">Pictures</button>
+      <button data-view="caption" aria-pressed="false">Captions</button>
+      <button data-view="joint" aria-pressed="false">Picture + caption</button>
+    </div>
+    <label class="field">Cluster <select id="pick"></select></label>
+    <button class="plain" id="prev" aria-label="Previous cluster">◀</button>
+    <button class="plain" id="next" aria-label="Next cluster">▶</button>
+  </div>
+  <main>
+    <div class="card mapwrap">
+      <h2 id="maptitle"></h2>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>selected cluster</span><span><i style="background:var(--dot)"></i>all other panels</span><span>numbers mark cluster centres</span></div>
+      <div id="stage"><canvas id="base"></canvas><canvas id="over"></canvas></div>
+      <div class="hint">Each dot is one panel; dots that are close are similar. Click a dot or a number to select its cluster. Scroll to zoom, drag to move, double-click to reset.</div>
+    </div>
+    <div class="card">
+      <div class="chead"><h2 id="ctitle"></h2><button class="plain" id="shuffle">Show other examples</button></div>
+      <div class="cmeta" id="cmeta"></div>
+      <div class="chips" id="chips"></div>
+      <div class="gallery" id="gallery"></div>
+      <div class="more"><button class="plain" id="more">Show 24 more</button><span id="shown"></span></div>
+    </div>
+  </main>
+  <section class="numbers">
+    <div class="card">
+      <h2>The numbers behind it</h2>
+      <div class="tables" id="tables"></div>
+      <p class="sub" id="notes"></p>
+    </div>
+  </section>
+</div>
+<div id="tip"></div>
+<script src="data.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const VIEW_NAMES = { panel: "pictures", caption: "captions", joint: "picture and caption together" };
+let D, view = "panel", V, selected = 0, order = [], shown = 0, hoverIdx = -1;
+let scale = 1, tx = 0, ty = 0, size = 0, dpr = 1;
+let full = "crops";
+const base = $("base"), over = $("over"), stage = $("stage"), tip = $("tip");
+
+
+function init() {
+  $("loading").hidden = true; $("app").hidden = false;
+  $("sub").textContent = `${D.caption.length.toLocaleString()} panels from ${D.books.length} books, embedded with ${D.meta.model.split("/").slice(-1)[0]}. ` +
+    `Each book's average has been removed before clustering, so clusters group panels across books rather than by book.`;
+  document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setView(b.dataset.view));
+  $("pick").onchange = e => select(+e.target.value);
+  $("prev").onclick = () => select((selected + V.clusters.length - 1) % V.clusters.length);
+  $("next").onclick = () => select((selected + 1) % V.clusters.length);
+  $("shuffle").onclick = () => fillGallery(true);
+  $("more").onclick = () => addItems(24);
+  new ResizeObserver(resize).observe(stage);
+  stage.addEventListener("wheel", onWheel, { passive: false });
+  stage.addEventListener("pointerdown", onDown);
+  stage.addEventListener("pointermove", onMove);
+  stage.addEventListener("pointerleave", () => { hoverIdx = -1; tip.style.display = "none"; drawOver(); });
+  stage.addEventListener("dblclick", () => { resetZoom(); draw(); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  const probe = new Image(); probe.onerror = () => { full = "thumbs"; }; probe.src = `crops/${D.books[D.book[0]]}/${D.page[0]}.jpg`;
+  renderTables();
+  setView("panel");
+}
+
+function setView(v) {
+  view = v; V = D.views[v];
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === v));
+  $("maptitle").textContent = `Map of all panels, arranged by their ${VIEW_NAMES[v]}`;
+  $("pick").innerHTML = V.clusters.map((c, i) => `<option value="${i}">${i} · ${c.n} panels · ${c.words.slice(0, 3).join(" ")}</option>`).join("");
+  resetZoom(); select(0);
+}
+
+function select(c) {
+  selected = c; $("pick").value = c;
+  const info = V.clusters[c];
+  $("ctitle").textContent = `Cluster ${c}`;
+  $("cmeta").textContent = `${info.n} panels from ${info.books} books. Largest contributors: ` +
+    info.top_books.map(([b, n]) => `${b} (${n})`).join(", ") + ". Typical caption fragments:";
+  $("chips").innerHTML = info.words.map(w => `<span>${w}</span>`).join("");
+  fillGallery(false); draw();
+}
+
+function fillGallery(reshuffle) {
+  order = [];
+  for (let i = 0; i < V.cluster.length; i++) if (V.cluster[i] === selected) order.push(i);
+  let seed = reshuffle ? Math.floor(Math.random() * 1e9) : 12345 + selected;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  $("gallery").innerHTML = ""; shown = 0; addItems(24);
+}
+
+function addItems(n) {
+  const frag = document.createDocumentFragment();
+  for (const i of order.slice(shown, shown + n)) {
+    const book = D.books[D.book[i]], page = D.page[i];
+    const el = document.createElement("div"); el.className = "item";
+    const a = document.createElement("a"); a.href = `thumbs/${book}/${page}.jpg`; a.onclick = () => { a.href = `${full}/${book}/${page}.jpg`; }; a.target = "_blank"; a.rel = "noopener";
+    const img = document.createElement("img"); img.loading = "lazy"; img.src = `thumbs/${book}/${page}.jpg`; img.alt = `Panel from ${book}, page ${page}`;
+    a.appendChild(img);
+    const cap = document.createElement("div"); cap.className = "cap"; cap.textContent = D.caption[i]; cap.title = D.caption[i];
+    const src = document.createElement("div"); src.className = "src"; src.textContent = `${book} · page ${+page}`;
+    el.append(a, cap, src);
+    el.onmouseenter = () => { hoverIdx = i; drawOver(); };
+    el.onmouseleave = () => { hoverIdx = -1; drawOver(); };
+    frag.appendChild(el);
+  }
+  $("gallery").appendChild(frag);
+  shown = Math.min(order.length, shown + n);
+  $("shown").textContent = `${shown} of ${order.length} shown`;
+  $("more").hidden = shown >= order.length;
+}
+
+/* ---------- map ---------- */
+function resize() {
+  dpr = window.devicePixelRatio || 1; size = stage.clientWidth;
+  for (const c of [base, over]) { c.width = c.height = Math.round(size * dpr); }
+  draw();
+}
+function resetZoom() { scale = 1; tx = 0; ty = 0; }
+const pad = 14;
+const sx = x => (pad + x / 10000 * (size - 2 * pad)) * scale + tx;
+const sy = y => (pad + (1 - y / 10000) * (size - 2 * pad)) * scale + ty;
+
+function draw() {
+  if (!V || !size) return;
+  const g = base.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = css("--surface-1"); g.fillRect(0, 0, size, size);
+  const X = V.x, Y = V.y, K = V.cluster, n = X.length;
+  g.fillStyle = css("--dot"); g.globalAlpha = 0.55;
+  const r = Math.max(1.7, Math.min(3.5, 1.7 * Math.sqrt(scale)));
+  for (let i = 0; i < n; i++) if (K[i] !== selected) g.fillRect(sx(X[i]) - r / 2, sy(Y[i]) - r / 2, r, r);
+  g.globalAlpha = 0.95; g.fillStyle = css("--series-1");
+  const rs = r + 1.6;
+  for (let i = 0; i < n; i++) if (K[i] === selected) { g.beginPath(); g.arc(sx(X[i]), sy(Y[i]), rs / 2 + 0.6, 0, 6.2832); g.fill(); }
+  // cluster numbers at their centres, skipping ones that would overlap
+  g.globalAlpha = 1; g.textAlign = "center"; g.textBaseline = "middle";
+  const boxes = [], labels = [], surf = css("--surface-1"), ink = css("--text-primary");
+  const ids = [selected, ...V.clusters.map((_, i) => i).filter(i => i !== selected)];
+  for (const c of ids) {
+    const x = sx(V.clusters[c].cx), y = sy(V.clusters[c].cy), sel = c === selected;
+    if (x < 0 || y < 0 || x > size || y > size) continue;
+    g.font = `${sel ? "700 14px" : "600 11px"} system-ui, sans-serif`;
+    const w = g.measureText(c).width + 8, h = sel ? 18 : 14, box = [x - w / 2, y - h / 2, w, h];
+    if (!sel && boxes.some(b => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3])) continue;
+    boxes.push(box); labels.push({ c, x, y });
+    g.fillStyle = surf; g.globalAlpha = 0.85; g.beginPath(); g.roundRect(...box, 4); g.fill();
+    g.globalAlpha = 1; g.fillStyle = ink; g.fillText(c, x, y + 0.5);
+  }
+  V.labels = labels;
+  drawOver();
+}
+
+function drawOver() {
+  const g = over.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, size, size);
+  if (hoverIdx < 0 || !V) return;
+  const x = sx(V.x[hoverIdx]), y = sy(V.y[hoverIdx]);
+  g.lineWidth = 2; g.strokeStyle = css("--surface-1"); g.beginPath(); g.arc(x, y, 8, 0, 6.2832); g.stroke();
+  g.strokeStyle = css("--hover"); g.beginPath(); g.arc(x, y, 6, 0, 6.2832); g.stroke();
+}
+
+function nearest(px, py, maxDist) {
+  let best = -1, bd = maxDist * maxDist;
+  const X = V.x, Y = V.y;
+  for (let i = 0; i < X.length; i++) { const dx = sx(X[i]) - px, dy = sy(Y[i]) - py, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+const local = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+function onWheel(e) {
+  e.preventDefault();
+  const [px, py] = local(e), f = Math.exp(-e.deltaY * 0.0015), ns = Math.max(1, Math.min(40, scale * f)), k = ns / scale;
+  tx = px - (px - tx) * k; ty = py - (py - ty) * k; scale = ns;
+  if (scale === 1) { tx = 0; ty = 0; }
+  draw();
+}
+let drag = null;
+function onDown(e) { const [px, py] = local(e); drag = { px, py, tx, ty, moved: false }; stage.setPointerCapture(e.pointerId); stage.onpointerup = onUp; }
+function onUp(e) {
+  const d = drag; drag = null; stage.onpointerup = null;
+  if (d && !d.moved) {
+    const [px, py] = local(e), i = nearest(px, py, 9);
+    if (i >= 0) return select(V.cluster[i]);
+    let best = null, bd = 16 * 16;
+    for (const l of V.labels) { const dd = (l.x - px) ** 2 + (l.y - py) ** 2; if (dd < bd) { bd = dd; best = l; } }
+    if (best) select(best.c);
+  }
+}
+function onMove(e) {
+  const [px, py] = local(e);
+  if (drag) {
+    if (Math.abs(px - drag.px) + Math.abs(py - drag.py) > 3) drag.moved = true;
+    if (drag.moved) { tx = drag.tx + px - drag.px; ty = drag.ty + py - drag.py; tip.style.display = "none"; draw(); }
+    return;
+  }
+  const i = nearest(px, py, 10);
+  if (i !== hoverIdx) { hoverIdx = i; drawOver(); }
+  if (i < 0) { tip.style.display = "none"; return; }
+  const book = D.books[D.book[i]], page = D.page[i];
+  if (tip.dataset.i !== String(i)) {
+    tip.dataset.i = i; tip.innerHTML = "";
+    const img = document.createElement("img"); img.src = `thumbs/${book}/${page}.jpg`; img.alt = "";
+    const cap = document.createElement("div"); cap.textContent = D.caption[i];
+    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${book} · page ${+page} · cluster ${V.cluster[i]}`;
+    tip.append(img, cap, meta);
+  }
+  tip.style.display = "block";
+  const w = 260, h = tip.offsetHeight || 260;
+  let left = e.clientX + 16, top = e.clientY + 16;
+  if (left + w > innerWidth - 8) left = e.clientX - w - 16;
+  if (top + h > innerHeight - 8) top = Math.max(8, innerHeight - h - 8);
+  tip.style.left = left + "px"; tip.style.top = top + "px";
+}
+
+/* ---------- numbers ---------- */
+function renderTables() {
+  const s = D.stats.views, f2 = v => v == null ? "–" : v.toFixed(2), f0 = v => v == null ? "–" : Math.round(v), pct = v => (100 * v).toFixed(0) + "%";
+  const names = { panel: "Pictures", caption: "Captions", joint: "Picture + caption" };
+  let a = `<div><table><caption style="text-align:left;font-weight:600;padding-bottom:4px">How squeezed is the population?</caption>
+    <tr><th></th><th>Similarity of two random items</th><th>Effective dimensions</th></tr>`;
+  for (const v of ["panel", "caption"]) {
+    a += `<tr><td>${names[v]}: lianhuanhua</td><td>${f2(s[v].spread.mean_cosine)}</td><td>${f0(s[v].spread.effective_dims)}</td></tr>`;
+    if (s[v].spread_reference) a += `<tr><td>${names[v]}: general photos (COCO)</td><td>${f2(s[v].spread_reference.mean_cosine)}</td><td>${f0(s[v].spread_reference.effective_dims)}</td></tr>`;
+  }
+  a += `</table></div>`;
+  let b = `<div><table><caption style="text-align:left;font-weight:600;padding-bottom:4px">Share of the 10 nearest neighbours from the same book</caption>
+    <tr><th></th><th>Raw</th><th>Whitened</th><th>Book average removed</th></tr>`;
+  for (const v of ["panel", "caption", "joint"]) b += `<tr><td>${names[v]}</td><td>${pct(s[v].raw.same_book_neighbours)}</td><td>${pct(s[v].whitened.same_book_neighbours)}</td><td>${pct(s[v]["book-centred"].same_book_neighbours)}</td></tr>`;
+  b += `</table></div>`;
+  $("tables").innerHTML = a + b;
+  $("notes").textContent = `By chance, ${(100 * D.stats.same_book_neighbours_by_chance).toFixed(1)}% of neighbours would come from the same book. ` +
+    `This explorer shows the "book average removed" version. The map positions are a 2D approximation (UMAP) of 256-dimensional vectors, so distances on the map are only a rough guide.`;
+}
+
+// data.js sits next to this page, so the page also works when opened straight from a folder
+if (window.DATA) { D = window.DATA; init(); } else $("loading").textContent = "data.js is missing: it must be in the same folder as this page.";
+</script>
+</body>
+</html>

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Build an interactive explorer of the panel, caption and joint clusters.
+
+Reads the step-2 embeddings (embed.py) and the clusters from embedding_stats.py,
+lays every panel out on a 2D map per view (UMAP of the book-centred, whitened
+vectors), finds the character n-grams that are typical for each cluster's
+captions, and makes a small thumbnail of every panel.
+
+Writes to --out (default out/explorer):
+    index.html   the page (copied from explorer.html)
+    data.js      map positions, clusters, captions, statistics
+    thumbs/      one thumbnail per panel
+    crops        link to the step-1 crops, for opening a panel at full size
+
+To look at it on the cluster, serve the folder and forward the port:
+    python3 -m http.server 8931 --bind 127.0.0.1 --directory out/explorer
+To give it to someone else, send index.html, data.js and thumbs/ (share_explorer.sh
+zips them); it opens by double-clicking index.html.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+from collections import Counter
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+import umap
+from PIL import Image
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+from embedding_stats import load, remove_book_mean, whiten
+
+TREATMENT = "book-centred"
+CJK_RUN = re.compile(r"[一-鿿]+")
+
+
+def ngrams(text: str):
+    """2- and 3-character pieces of each run of Chinese characters."""
+    out = []
+    for run in CJK_RUN.findall(text):
+        out += [run[i:i + n] for n in (2, 3) for i in range(len(run) - n + 1)]
+    return out
+
+
+def typical_terms(tfidf, terms, labels: np.ndarray, k: int, top: int = 8):
+    overall = np.asarray(tfidf.mean(axis=0)).ravel()
+    result = []
+    for c in range(k):
+        score = np.asarray(tfidf[labels == c].mean(axis=0)).ravel() - overall
+        chosen = []
+        for i in np.argsort(-score)[:40]:
+            t = terms[i]
+            if not any(t in other or other in t for other in chosen):
+                chosen.append(t)
+            if len(chosen) == top:
+                break
+        result.append(chosen)
+    return result
+
+
+def make_thumb(job):
+    src, dst = job
+    if not os.path.exists(dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with Image.open(src) as im:
+            im = im.convert("RGB")
+            im.thumbnail((320, 200), Image.LANCZOS)
+            im.save(dst, "JPEG", quality=78)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--panels", default="out/extract_panels/panels.jsonl")
+    ap.add_argument("--emb", default="out/embed")
+    ap.add_argument("--stats", default="out/embedding_stats")
+    ap.add_argument("--out", default="out/explorer")
+    ap.add_argument("--dims", type=int, default=256, help="dimensions kept when whitening (as in embedding_stats.py)")
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    panels = Path(args.panels)
+    with open(panels, encoding="utf-8") as f:
+        caption = {(r["book"], r["page"]): r for r in map(json.loads, f)}
+    views, index = load(Path(args.emb))
+    with open(Path(args.stats) / "clusters.jsonl", encoding="utf-8") as f:
+        clusters = [json.loads(line) for line in f]
+    assert [(r["book"], r["page"]) for r in clusters] == [(r["book"], r["page"]) for r in index]
+    records = [caption[(r["book"], r["page"])] for r in index]
+
+    books = sorted({r["book"] for r in index})
+    book_ids = np.array([books.index(r["book"]) for r in index])
+    captions = [r["caption"] for r in records]
+    vectorizer = TfidfVectorizer(analyzer=ngrams, min_df=5, max_features=60000, sublinear_tf=True)
+    tfidf = vectorizer.fit_transform(captions)
+    terms = vectorizer.get_feature_names_out()
+
+    data = {
+        "books": books,
+        "book": book_ids.tolist(),
+        "page": [r["page"] for r in index],
+        "caption": captions,
+        "views": {},
+        "stats": json.load(open(Path(args.stats) / "stats.json", encoding="utf-8")),
+        "meta": json.load(open(Path(args.emb) / "meta.json", encoding="utf-8")),
+    }
+    for name, x in views.items():
+        x = whiten(remove_book_mean(x, book_ids), args.dims)
+        xy = umap.UMAP(n_neighbors=30, min_dist=0.1, metric="cosine", random_state=0).fit_transform(x)
+        lo, hi = np.percentile(xy, 0.2, axis=0), np.percentile(xy, 99.8, axis=0)
+        q = np.clip((xy - lo) / (hi - lo), 0, 1) * 10000
+        labels = np.array([c[f"{name}/{TREATMENT}"] for c in clusters])
+        k = int(labels.max()) + 1
+        words = typical_terms(tfidf, terms, labels, k)
+        info = []
+        for c in range(k):
+            members = labels == c
+            top_books = Counter(book_ids[members]).most_common(3)
+            info.append({
+                "n": int(members.sum()),
+                "books": int(len(set(book_ids[members]))),
+                "top_books": [[books[b], int(n)] for b, n in top_books],
+                "words": words[c],
+                "cx": float(np.median(q[members, 0])),
+                "cy": float(np.median(q[members, 1])),
+            })
+        data["views"][name] = {"x": q[:, 0].round().astype(int).tolist(), "y": q[:, 1].round().astype(int).tolist(),
+                               "cluster": labels.tolist(), "clusters": info}
+        print(f"{name}: map and {k} clusters done", flush=True)
+
+    with open(out / "data.js", "w", encoding="utf-8") as f:  # a script, not JSON, so the page also opens without a server
+        f.write("window.DATA=")
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+    jobs = [(str(panels.parent / r["crop"]), str(out / "thumbs" / r["book"] / f"{r['page']}.jpg")) for r in records]
+    with Pool(min(24, os.cpu_count() or 1)) as pool:
+        for _ in pool.imap_unordered(make_thumb, jobs, chunksize=64):
+            pass
+    link = out / "crops"
+    if not link.exists():
+        link.symlink_to(os.path.relpath(panels.parent / "crops", out))
+    shutil.copyfile(Path(__file__).with_name("explorer.html"), out / "index.html")
+    print(f"wrote {out}: index.html, data.js, {len(jobs)} thumbnails", flush=True)
+
+
+if __name__ == "__main__":
+    main()
