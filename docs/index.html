@@ -90,7 +90,7 @@
       <h2 id="maptitle"></h2>
       <div class="legend"><span><i style="background:var(--series-1)"></i>selected cluster</span><span><i style="background:var(--dot)"></i>all other panels</span><span>numbers mark cluster centres</span></div>
       <div id="stage"><canvas id="base"></canvas><canvas id="over"></canvas></div>
-      <div class="hint">Each dot is one panel; dots that are close are similar. Click a dot or a number to select its cluster. Scroll to zoom, drag to move, double-click to reset.</div>
+      <div class="hint">Each dot is one panel; dots that are close are similar. Click a dot or a number to select its cluster. Scroll to zoom, drag to move, double-click to reset.<span id="knote"></span></div>
     </div>
     <div class="card">
       <div class="chead"><h2 id="ctitle"></h2><button class="plain" id="shuffle">Show other examples</button></div>
@@ -127,10 +127,10 @@ function init() {
   $("sub").textContent = `${D.caption.length.toLocaleString()} panels from ${D.books.length} books, embedded with ${D.meta.model.split("/").slice(-1)[0]}. ` +
     `Each book's average has been removed before clustering, so clusters group panels across books rather than by book.`;
   document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(b.dataset.view));
-  const ks = Object.keys(D.views.panel.ks).map(Number).sort((a, b) => a - b);
-  $("kseg").innerHTML = ks.map(k => `<button data-k="${k}" aria-pressed="false">${k}</button>`).join("");
-  document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => setK(+b.dataset.k));
-  kNow = ks[ks.length - 1];
+  const ks = Object.keys(D.views.panel.ks).sort((a, b) => (a === "dbscan") - (b === "dbscan") || a - b);  // numbers first, DBSCAN last
+  $("kseg").innerHTML = ks.map(k => `<button data-k="${k}" aria-pressed="false">${k === "dbscan" ? "DBSCAN" : k}</button>`).join("");
+  document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => setK(b.dataset.k));
+  kNow = ks.filter(k => k !== "dbscan").pop();
   $("pick").onchange = e => select(+e.target.value);
   $("prev").onclick = () => select((selected + C.clusters.length - 1) % C.clusters.length);
   $("next").onclick = () => select((selected + 1) % C.clusters.length);
@@ -157,7 +157,9 @@ function setView(v) {
 
 function setK(k) {
   kNow = k; C = V.ks[k];
-  document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.k === k));
+  document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === k));
+  const none = C.cluster.filter(c => c < 0).length;
+  $("knote").textContent = k === "dbscan" ? ` DBSCAN found ${C.clusters.length} clusters (numbered from the biggest) and left ${none.toLocaleString()} panels (${Math.round(100 * none / C.cluster.length)}%) in no cluster; those stay grey.` : "";
   $("pick").innerHTML = C.clusters.map((c, i) => `<option value="${i}">${i} · ${c.n} panels · ${c.words.slice(0, 3).join(" ")}</option>`).join("");
   select(0);
 }
@@ -271,7 +273,7 @@ function onUp(e) {
   const d = drag; drag = null; stage.onpointerup = null;
   if (d && !d.moved) {
     const [px, py] = local(e), i = nearest(px, py, 9);
-    if (i >= 0) return select(C.cluster[i]);
+    if (i >= 0) { if (C.cluster[i] >= 0) select(C.cluster[i]); return; }
     let best = null, bd = 16 * 16;
     for (const l of V.labels) { const dd = (l.x - px) ** 2 + (l.y - py) ** 2; if (dd < bd) { bd = dd; best = l; } }
     if (best) select(best.c);
@@ -292,7 +294,7 @@ function onMove(e) {
     tip.dataset.i = i; tip.innerHTML = "";
     const img = document.createElement("img"); img.src = imageURL(book, page, false); img.alt = "";
     const cap = document.createElement("div"); cap.textContent = D.caption[i];
-    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${book} · page ${+page} · cluster ${C.cluster[i]}`;
+    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${book} · page ${+page} · ${C.cluster[i] < 0 ? "in no cluster" : "cluster " + C.cluster[i]}`;
     tip.append(img, cap, meta);
   }
   tip.style.display = "block";

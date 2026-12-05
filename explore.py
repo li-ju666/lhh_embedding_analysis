@@ -3,7 +3,8 @@
 
 Reads the step-2 embeddings (embed.py) and the statistics from embedding_stats.py.
 Per view (panel, caption, joint) it takes the book-centred, whitened vectors, lays
-every panel out on a 2D map (UMAP), clusters them with k-means for each --k, and
+every panel out on a 2D map (UMAP), clusters them with k-means for each --k and
+with DBSCAN (which leaves panels in sparse regions out of every cluster), and
 finds the character n-grams that are typical for each cluster's captions. It also
 makes a small thumbnail of every panel.
 
@@ -31,7 +32,9 @@ from pathlib import Path
 import numpy as np
 import umap
 from PIL import Image
+from sklearn.cluster import DBSCAN
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.neighbors import NearestNeighbors
 
 from embedding_stats import kmeans_vs_book, load, remove_book_mean, whiten
 
@@ -60,6 +63,23 @@ def typical_terms(tfidf, terms, labels: np.ndarray, k: int, top: int = 8):
                 break
         result.append(chosen)
     return result
+
+
+def dbscan(x: np.ndarray, min_samples: int = 15, max_share: float = 0.10) -> np.ndarray:
+    """DBSCAN labels (-1 = in no cluster), clusters numbered from the biggest.
+
+    The distance threshold is the loosest one at which no cluster holds more than
+    max_share of the panels: any looser and one cluster swallows most of the data.
+    """
+    reach = NearestNeighbors(n_neighbors=min_samples).fit(x).kneighbors(x)[0][:, -1]
+    for pct in range(60, 15, -5):
+        labels = DBSCAN(eps=float(np.percentile(reach, pct)), min_samples=min_samples).fit_predict(x)
+        sizes = np.bincount(labels[labels >= 0])
+        if len(sizes) and sizes.max() <= max_share * len(x):
+            break
+    rank = np.empty(len(sizes), dtype=int)
+    rank[np.argsort(-sizes)] = np.arange(len(sizes))
+    return np.where(labels >= 0, rank[labels.clip(0)], -1)
 
 
 def make_thumb(job):
@@ -114,9 +134,9 @@ def main():
         xy = umap.UMAP(n_neighbors=30, min_dist=0.1, metric="cosine", random_state=0).fit_transform(x)
         lo, hi = np.percentile(xy, 0.2, axis=0), np.percentile(xy, 99.8, axis=0)
         q = np.clip((xy - lo) / (hi - lo), 0, 1) * 10000
-        ks = {}
-        for k in args.k:
-            labels = kmeans_vs_book(x, book_ids, k)[0]
+        def describe(labels):
+            """Size, books, typical words and map position of each cluster (label -1 = in no cluster)."""
+            k = int(labels.max()) + 1
             words = typical_terms(tfidf, terms, labels, k)
             info = []
             for c in range(k):
@@ -130,7 +150,14 @@ def main():
                     "cx": float(np.median(q[members, 0])),
                     "cy": float(np.median(q[members, 1])),
                 })
-            ks[str(k)] = {"cluster": labels.tolist(), "clusters": info}
+            return {"cluster": labels.tolist(), "clusters": info}
+
+        ks = {str(k): describe(kmeans_vs_book(x, book_ids, k)[0]) for k in args.k}
+        # DBSCAN finds nothing but one big cluster in 256 dimensions, so it gets a 10-dimensional UMAP of the same vectors.
+        dense = umap.UMAP(n_components=10, n_neighbors=30, min_dist=0.0, metric="cosine", random_state=0).fit_transform(x)
+        ks["dbscan"] = describe(dbscan(dense))
+        print(f"{name}: DBSCAN found {len(ks['dbscan']['clusters'])} clusters, "
+              f"{ks['dbscan']['cluster'].count(-1)} panels in none", flush=True)
         data["views"][name] = {"x": q[:, 0].round().astype(int).tolist(), "y": q[:, 1].round().astype(int).tolist(), "ks": ks}
         print(f"{name}: map and clusters for k = {args.k} done", flush=True)
 
