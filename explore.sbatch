@@ -7,8 +7,8 @@
 #SBATCH --time=00:30:00
 #SBATCH --output=logs/%x-%j.out
 
-# Build the data for the cluster explorer (docs/data.js) from out/embed and out/embedding_stats.
-#   sbatch explore.sbatch
+# Pipeline step 4: build the data for the web page (docs/data.js) from the step-3 clusters.
+#   sbatch explore.sbatch --images <address the panel images are served from>
 # Runs on a GPU node only because that is where the Python environment works; no GPU is used.
 
 set -euo pipefail

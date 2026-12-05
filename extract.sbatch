@@ -1,11 +1,15 @@
 #!/bin/bash
 #SBATCH -A naiss2026-4-2153-gpu
-#SBATCH --job-name=lhh-vlm
+#SBATCH --job-name=lhh-extract
 #SBATCH --partition=gpu
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=32
 #SBATCH --time=06:00:00
 #SBATCH --output=logs/%x-%j.out
+
+# Pipeline step 1: start the vision model and extract panels and captions (-> out/extract_panels).
+#   sbatch extract.sbatch
+# Arguments after the script name are passed to extract_panels.py.
 
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"

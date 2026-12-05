@@ -1,42 +1,31 @@
 #!/usr/bin/env python3
-"""Build an interactive explorer of the panel, caption and joint clusters.
+"""Pipeline step 4: build the web page that shows the clusters.
 
-Reads the step-2 embeddings (embed.py) and the statistics from embedding_stats.py.
-Per view (panel, caption, joint) it takes the book-centred, whitened vectors, lays
-every panel out on a 2D map (UMAP), clusters them with k-means for each --k and
-with DBSCAN and HDBSCAN (which leave panels in sparse regions out of every cluster), and
-finds the character n-grams that are typical for each cluster's captions. It also
-makes a small thumbnail of every panel.
+Reads the clusters from step 3 (cluster.py), the step-2 embeddings (embed.py) and the
+statistics from embedding_stats.py. Per view (panel, caption, joint) it lays every
+panel out on a 2D map (UMAP of the book-centred, whitened vectors) and finds, for
+each cluster, its size, its books, its place on the map and the character n-grams
+that are typical for its captions. No clustering happens here.
 
 The website is the docs/ folder: docs/index.html is the page, and this script writes
 docs/data.js (map positions, clusters, captions, statistics) next to it.
 
-With --images <address> the page loads the panel images from the web, as
-<address>/<book>/<page>.jpg (see upload_r2.py), and those two files are the whole
-site. Without it, the images are kept next to the page (not tracked by git):
-    docs/thumbs/   one thumbnail per panel
-    docs/crops     link to the step-1 crops, for opening a panel at full size
-and the page is viewed on the cluster by serving the folder and forwarding the port:
-    python3 -m http.server 8931 --bind 127.0.0.1 --directory docs
+The page loads the panel images from the web, as <--images>/<book>/<page>.jpg
+(upload_r2.py puts them there), so index.html and data.js are the whole site.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 from collections import Counter
-from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
 import umap
-from PIL import Image
-from sklearn.cluster import DBSCAN, HDBSCAN
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.neighbors import NearestNeighbors
 
-from embedding_stats import kmeans_vs_book, load, remove_book_mean, whiten
+from common import load, remove_book_mean, whiten
 
 CJK_RUN = re.compile(r"[一-鿿]+")
 
@@ -65,58 +54,26 @@ def typical_terms(tfidf, terms, labels: np.ndarray, k: int, top: int = 8):
     return result
 
 
-def biggest_first(labels: np.ndarray) -> np.ndarray:
-    """Renumber clusters from the biggest; -1 (in no cluster) stays."""
-    sizes = np.bincount(labels[labels >= 0])
-    rank = np.empty(len(sizes), dtype=int)
-    rank[np.argsort(-sizes)] = np.arange(len(sizes))
-    return np.where(labels >= 0, rank[labels.clip(0)], -1)
-
-
-def dbscan(x: np.ndarray, min_samples: int = 15, max_share: float = 0.10) -> np.ndarray:
-    """DBSCAN labels (-1 = in no cluster), clusters numbered from the biggest.
-
-    The distance threshold is the loosest one at which no cluster holds more than
-    max_share of the panels: any looser and one cluster swallows most of the data.
-    """
-    reach = NearestNeighbors(n_neighbors=min_samples).fit(x).kneighbors(x)[0][:, -1]
-    for pct in range(60, 15, -5):
-        labels = DBSCAN(eps=float(np.percentile(reach, pct)), min_samples=min_samples).fit_predict(x)
-        sizes = np.bincount(labels[labels >= 0])
-        if len(sizes) and sizes.max() <= max_share * len(x):
-            break
-    return biggest_first(labels)
-
-
-def make_thumb(job):
-    src, dst = job
-    if not os.path.exists(dst):
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        with Image.open(src) as im:
-            im = im.convert("RGB")
-            im.thumbnail((320, 200), Image.LANCZOS)
-            im.save(dst, "JPEG", quality=78)
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--panels", default="out/extract_panels/panels.jsonl")
     ap.add_argument("--emb", default="out/embed")
     ap.add_argument("--stats", default="out/embedding_stats")
     ap.add_argument("--out", default="docs", help="folder of the website; index.html is already there")
-    ap.add_argument("--k", type=int, nargs="+", default=[10, 20, 50], help="numbers of k-means clusters to offer")
-    ap.add_argument("--images", help="web address the panel images are served from, as <address>/<book>/<page>.jpg; "
-                                     "without it, thumbnails are made next to the page")
-    ap.add_argument("--dims", type=int, default=256, help="dimensions kept when whitening (as in embedding_stats.py)")
+    ap.add_argument("--clusters", default="out/cluster/clusters.jsonl", help="file written by cluster.py")
+    ap.add_argument("--images", required=True, help="web address the panel images are served from, as <address>/<book>/<page>.jpg")
+    ap.add_argument("--dims", type=int, default=256, help="dimensions kept when whitening (as in cluster.py)")
     args = ap.parse_args()
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    panels = Path(args.panels)
-    with open(panels, encoding="utf-8") as f:
+    with open(args.panels, encoding="utf-8") as f:
         caption = {(r["book"], r["page"]): r for r in map(json.loads, f)}
     views, index = load(Path(args.emb))
     records = [caption[(r["book"], r["page"])] for r in index]
+    with open(args.clusters, encoding="utf-8") as f:
+        clusters = [json.loads(line) for line in f]
+    assert [(r["book"], r["page"]) for r in clusters] == [(r["book"], r["page"]) for r in index], "clusters and embeddings differ"
 
     books = sorted({r["book"] for r in index})
     book_ids = np.array([books.index(r["book"]) for r in index])
@@ -130,7 +87,7 @@ def main():
         "book": book_ids.tolist(),
         "page": [r["page"] for r in index],
         "caption": captions,
-        "images": args.images.rstrip("/") if args.images else None,
+        "images": args.images.rstrip("/"),
         "views": {},
         "stats": json.load(open(Path(args.stats) / "stats.json", encoding="utf-8")),
         "meta": json.load(open(Path(args.emb) / "meta.json", encoding="utf-8")),
@@ -158,34 +115,17 @@ def main():
                 })
             return {"cluster": labels.tolist(), "clusters": info}
 
-        ks = {str(k): describe(kmeans_vs_book(x, book_ids, k)[0]) for k in args.k}
-        # Density clustering finds nothing but one big cluster in 256 dimensions, so it gets a 10-dimensional UMAP of the same vectors.
-        dense = umap.UMAP(n_components=10, n_neighbors=30, min_dist=0.0, metric="cosine", random_state=0).fit_transform(x)
-        ks["dbscan"] = describe(dbscan(dense))
-        # HDBSCAN needs no distance threshold. Clusters of at least 60 panels mostly span several books;
-        # with smaller ones, caption clusters are often a scene of a single book.
-        ks["hdbscan"] = describe(biggest_first(HDBSCAN(min_cluster_size=60, min_samples=15).fit_predict(dense)))
-        for method in ("dbscan", "hdbscan"):
-            print(f"{name}: {method} found {len(ks[method]['clusters'])} clusters, "
-                  f"{ks[method]['cluster'].count(-1)} panels in none", flush=True)
+        # "panel/kmeans-20" in the clusters file is the button "20" on the page; "panel/dbscan" is "dbscan"
+        methods = [key.split("/", 1)[1] for key in clusters[0] if key.startswith(name + "/")]
+        ks = {m.replace("kmeans-", ""): describe(np.array([row[f"{name}/{m}"] for row in clusters])) for m in methods}
         data["views"][name] = {"x": q[:, 0].round().astype(int).tolist(), "y": q[:, 1].round().astype(int).tolist(), "ks": ks}
-        print(f"{name}: map and clusters for k = {args.k} done", flush=True)
+        print(f"{name}: map and {len(ks)} clusterings done", flush=True)
 
     with open(out / "data.js", "w", encoding="utf-8") as f:  # a script, not JSON, so the page also opens without a server
         f.write("window.DATA=")
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
 
-    if args.images:
-        print(f"wrote {out}/data.js (images from {args.images})", flush=True)
-        return
-    jobs = [(str(panels.parent / r["crop"]), str(out / "thumbs" / r["book"] / f"{r['page']}.jpg")) for r in records]
-    with Pool(min(24, os.cpu_count() or 1)) as pool:
-        for _ in pool.imap_unordered(make_thumb, jobs, chunksize=64):
-            pass
-    link = out / "crops"
-    if not link.exists():
-        link.symlink_to(os.path.relpath(panels.parent / "crops", out))
-    print(f"wrote {out}/data.js and {len(jobs)} thumbnails", flush=True)
+    print(f"wrote {out}/data.js (images from {args.images})", flush=True)
 
 
 if __name__ == "__main__":

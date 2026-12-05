@@ -116,9 +116,7 @@ const css = name => getComputedStyle(document.documentElement).getPropertyValue(
 const VIEW_NAMES = { panel: "pictures", caption: "captions", joint: "picture and caption together" };
 let D, view = "panel", V, kNow, C, selected = 0, order = [], shown = 0, hoverIdx = -1;
 let scale = 1, tx = 0, ty = 0, size = 0, dpr = 1;
-let full = "crops";
-// Images come from the address in the data (e.g. a storage bucket), or else from folders next to this page.
-const imageURL = (book, page, big) => D.images ? `${D.images}/${encodeURIComponent(book)}/${page}.jpg` : `${big ? full : "thumbs"}/${book}/${page}.jpg`;
+const imageURL = (book, page) => `${D.images}/${encodeURIComponent(book)}/${page}.jpg`;  // the panel images are served from D.images
 const base = $("base"), over = $("over"), stage = $("stage"), tip = $("tip");
 
 
@@ -143,7 +141,6 @@ function init() {
   stage.addEventListener("pointerleave", () => { hoverIdx = -1; tip.style.display = "none"; drawOver(); });
   stage.addEventListener("dblclick", () => { resetZoom(); draw(); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
-  const probe = new Image(); if (!D.images) probe.onerror = () => { full = "thumbs"; }; probe.src = `crops/${D.books[D.book[0]]}/${D.page[0]}.jpg`;
   renderTables();
   setView("panel");
 }
@@ -188,8 +185,8 @@ function addItems(n) {
   for (const i of order.slice(shown, shown + n)) {
     const book = D.books[D.book[i]], page = D.page[i];
     const el = document.createElement("div"); el.className = "item";
-    const a = document.createElement("a"); a.href = imageURL(book, page, false); a.onclick = () => { a.href = imageURL(book, page, true); }; a.target = "_blank"; a.rel = "noopener";
-    const img = document.createElement("img"); img.loading = "lazy"; img.src = imageURL(book, page, false); img.alt = `Panel from ${book}, page ${page}`;
+    const a = document.createElement("a"); a.href = imageURL(book, page); a.target = "_blank"; a.rel = "noopener";
+    const img = document.createElement("img"); img.loading = "lazy"; img.src = imageURL(book, page); img.alt = `Panel from ${book}, page ${page}`;
     a.appendChild(img);
     const cap = document.createElement("div"); cap.className = "cap"; cap.textContent = D.caption[i]; cap.title = D.caption[i];
     const src = document.createElement("div"); src.className = "src"; src.textContent = `${book} · page ${+page}`;
@@ -292,7 +289,7 @@ function onMove(e) {
   const book = D.books[D.book[i]], page = D.page[i];
   if (tip.dataset.i !== String(i)) {
     tip.dataset.i = i; tip.innerHTML = "";
-    const img = document.createElement("img"); img.src = imageURL(book, page, false); img.alt = "";
+    const img = document.createElement("img"); img.src = imageURL(book, page); img.alt = "";
     const cap = document.createElement("div"); cap.textContent = D.caption[i];
     const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${book} · page ${+page} · ${C.cluster[i] < 0 ? "in no cluster" : "cluster " + C.cluster[i]}`;
     tip.append(img, cap, meta);

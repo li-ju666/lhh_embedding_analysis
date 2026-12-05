@@ -18,7 +18,7 @@ under three treatments of the vectors:
   whitened       centred and whitened on this population (PCA to --dims)
   book-centred   each book's mean removed first, then whitened
 
-Writes stats.json and clusters.jsonl (the k-means cluster of every panel) to --out.
+Writes stats.json to --out. The clusters themselves come from step 3 (cluster.py).
 """
 from __future__ import annotations
 
@@ -28,22 +28,11 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from sklearn.cluster import KMeans
-from sklearn.decomposition import PCA
 from sklearn.metrics import normalized_mutual_info_score
 
+from common import kmeans, load, remove_book_mean, whiten
+
 RNG = np.random.default_rng(0)
-
-
-def unit(x: np.ndarray) -> np.ndarray:
-    return x / np.linalg.norm(x, axis=1, keepdims=True).clip(1e-12)
-
-
-def load(folder: Path):
-    panel, caption = np.load(folder / "panel_emb.npy"), np.load(folder / "caption_emb.npy")
-    with open(folder / "index.jsonl", encoding="utf-8") as f:
-        index = [json.loads(line) for line in f]
-    return {"panel": panel, "caption": caption, "joint": unit(np.concatenate([panel, caption], axis=1))}, index
 
 
 def spread(x: np.ndarray, pairs: int = 200_000) -> dict:
@@ -56,17 +45,6 @@ def spread(x: np.ndarray, pairs: int = 200_000) -> dict:
         "effective_dims": float(ev.sum() ** 2 / (ev ** 2).sum()),
         "dims_for_90pct_variance": int(np.searchsorted(np.cumsum(ev) / ev.sum(), 0.9) + 1),
     }
-
-
-def whiten(x: np.ndarray, dims: int) -> np.ndarray:
-    return unit(PCA(n_components=dims, whiten=True, random_state=0).fit_transform(x))
-
-
-def remove_book_mean(x: np.ndarray, book_ids: np.ndarray) -> np.ndarray:
-    out = x.copy()
-    for b in np.unique(book_ids):
-        out[book_ids == b] -= x[book_ids == b].mean(axis=0)
-    return out
 
 
 def same_book_neighbours(x: np.ndarray, book_ids: np.ndarray, k: int = 10) -> float:
@@ -92,14 +70,15 @@ def adjacent_closer(x: np.ndarray, book_ids: np.ndarray, pages: np.ndarray) -> f
     return float((adj > rand).mean())
 
 
-def kmeans_vs_book(x: np.ndarray, book_ids: np.ndarray, k: int):
-    labels = KMeans(n_clusters=k, n_init=3, random_state=0).fit_predict(x)
+def kmeans_vs_book(x: np.ndarray, book_ids: np.ndarray, k: int) -> dict:
+    """How pure k-means clusters are with respect to books."""
+    labels = kmeans(x, k)
     top_share, books_needed = [], []
     for c in range(k):
         counts = np.array(sorted(Counter(book_ids[labels == c]).values(), reverse=True))
         top_share.append(counts[0] / counts.sum())
         books_needed.append(int(np.searchsorted(np.cumsum(counts) / counts.sum(), 0.5) + 1))
-    return labels, {
+    return {
         "nmi_with_book": float(normalized_mutual_info_score(book_ids, labels)),
         "median_share_of_biggest_book": float(np.median(top_share)),
         "median_books_covering_half_a_cluster": float(np.median(books_needed)),
@@ -122,7 +101,6 @@ def main():
     sizes = np.bincount(book_ids)
     chance = float((sizes * (sizes - 1)).sum() / (len(index) * (len(index) - 1)))
     stats = {"rows": len(index), "books": len(books), "same_book_neighbours_by_chance": chance, "views": {}}
-    clusters = [dict(r) for r in index]
 
     reference = load(Path(args.reference))[0] if args.reference else {}
     for name, x in views.items():
@@ -135,15 +113,13 @@ def main():
             "book-centred": whiten(remove_book_mean(x, book_ids), args.dims),
         }
         for tname, t in treatments.items():
-            labels, km = kmeans_vs_book(t, book_ids, args.k)
+            km = kmeans_vs_book(t, book_ids, args.k)
             entry[tname] = {
                 "mean_cosine": spread(t)["mean_cosine"],
                 "same_book_neighbours": same_book_neighbours(t, book_ids),
                 "adjacent_closer_than_random_same_book": adjacent_closer(t, book_ids, pages),
                 **km,
             }
-            for row, label in zip(clusters, labels):
-                row[f"{name}/{tname}"] = int(label)
             print(name, tname, json.dumps(entry[tname]), flush=True)
         stats["views"][name] = entry
         print(name, "spread", json.dumps({k: v for k, v in entry.items() if k.startswith("spread")}), flush=True)
@@ -152,10 +128,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, indent=2)
-    with open(out / "clusters.jsonl", "w", encoding="utf-8") as f:
-        for row in clusters:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"wrote {out}/stats.json and clusters.jsonl", flush=True)
+    print(f"wrote {out}/stats.json", flush=True)
 
 
 if __name__ == "__main__":

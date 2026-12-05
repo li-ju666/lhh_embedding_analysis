@@ -1,6 +1,6 @@
 #!/bin/bash
 # Download a Hugging Face model to local disk from the LOGIN node (downloads from
-# the GPU nodes stall). run.sbatch serves the local copy when it exists.
+# the GPU nodes stall). extract.sbatch serves the local copy when it exists.
 #   ./download_model.sh Qwen/Qwen3-VL-8B-Instruct
 #   ./download_model.sh jinaai/jina-clip-v2 'onnx/|pytorch_model.bin'   # skip files matching a regex
 set -euo pipefail
