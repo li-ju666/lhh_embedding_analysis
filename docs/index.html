@@ -127,10 +127,10 @@ function init() {
   $("sub").textContent = `${D.caption.length.toLocaleString()} panels from ${D.books.length} books, embedded with ${D.meta.model.split("/").slice(-1)[0]}. ` +
     `Each book's average has been removed before clustering, so clusters group panels across books rather than by book.`;
   document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(b.dataset.view));
-  const ks = Object.keys(D.views.panel.ks).sort((a, b) => (a === "dbscan") - (b === "dbscan") || a - b);  // numbers first, DBSCAN last
-  $("kseg").innerHTML = ks.map(k => `<button data-k="${k}" aria-pressed="false">${k === "dbscan" ? "DBSCAN" : k}</button>`).join("");
+  const ks = Object.keys(D.views.panel.ks).sort((a, b) => isNaN(a) - isNaN(b) || (isNaN(a) ? a.localeCompare(b) : a - b));  // numbers first, then DBSCAN, HDBSCAN
+  $("kseg").innerHTML = ks.map(k => `<button data-k="${k}" aria-pressed="false">${isNaN(k) ? k.toUpperCase() : k}</button>`).join("");
   document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => setK(b.dataset.k));
-  kNow = ks.filter(k => k !== "dbscan").pop();
+  kNow = ks.filter(k => !isNaN(k)).pop();
   $("pick").onchange = e => select(+e.target.value);
   $("prev").onclick = () => select((selected + C.clusters.length - 1) % C.clusters.length);
   $("next").onclick = () => select((selected + 1) % C.clusters.length);
@@ -159,7 +159,7 @@ function setK(k) {
   kNow = k; C = V.ks[k];
   document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === k));
   const none = C.cluster.filter(c => c < 0).length;
-  $("knote").textContent = k === "dbscan" ? ` DBSCAN found ${C.clusters.length} clusters (numbered from the biggest) and left ${none.toLocaleString()} panels (${Math.round(100 * none / C.cluster.length)}%) in no cluster; those stay grey.` : "";
+  $("knote").textContent = isNaN(k) ? ` ${k.toUpperCase()} found ${C.clusters.length} clusters (numbered from the biggest) and left ${none.toLocaleString()} panels (${Math.round(100 * none / C.cluster.length)}%) in no cluster; those stay grey.` : "";
   $("pick").innerHTML = C.clusters.map((c, i) => `<option value="${i}">${i} · ${c.n} panels · ${c.words.slice(0, 3).join(" ")}</option>`).join("");
   select(0);
 }

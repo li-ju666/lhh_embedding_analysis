@@ -4,7 +4,7 @@
 Reads the step-2 embeddings (embed.py) and the statistics from embedding_stats.py.
 Per view (panel, caption, joint) it takes the book-centred, whitened vectors, lays
 every panel out on a 2D map (UMAP), clusters them with k-means for each --k and
-with DBSCAN (which leaves panels in sparse regions out of every cluster), and
+with DBSCAN and HDBSCAN (which leave panels in sparse regions out of every cluster), and
 finds the character n-grams that are typical for each cluster's captions. It also
 makes a small thumbnail of every panel.
 
@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 import umap
 from PIL import Image
-from sklearn.cluster import DBSCAN
+from sklearn.cluster import DBSCAN, HDBSCAN
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.neighbors import NearestNeighbors
 
@@ -65,6 +65,14 @@ def typical_terms(tfidf, terms, labels: np.ndarray, k: int, top: int = 8):
     return result
 
 
+def biggest_first(labels: np.ndarray) -> np.ndarray:
+    """Renumber clusters from the biggest; -1 (in no cluster) stays."""
+    sizes = np.bincount(labels[labels >= 0])
+    rank = np.empty(len(sizes), dtype=int)
+    rank[np.argsort(-sizes)] = np.arange(len(sizes))
+    return np.where(labels >= 0, rank[labels.clip(0)], -1)
+
+
 def dbscan(x: np.ndarray, min_samples: int = 15, max_share: float = 0.10) -> np.ndarray:
     """DBSCAN labels (-1 = in no cluster), clusters numbered from the biggest.
 
@@ -77,9 +85,7 @@ def dbscan(x: np.ndarray, min_samples: int = 15, max_share: float = 0.10) -> np.
         sizes = np.bincount(labels[labels >= 0])
         if len(sizes) and sizes.max() <= max_share * len(x):
             break
-    rank = np.empty(len(sizes), dtype=int)
-    rank[np.argsort(-sizes)] = np.arange(len(sizes))
-    return np.where(labels >= 0, rank[labels.clip(0)], -1)
+    return biggest_first(labels)
 
 
 def make_thumb(job):
@@ -153,11 +159,15 @@ def main():
             return {"cluster": labels.tolist(), "clusters": info}
 
         ks = {str(k): describe(kmeans_vs_book(x, book_ids, k)[0]) for k in args.k}
-        # DBSCAN finds nothing but one big cluster in 256 dimensions, so it gets a 10-dimensional UMAP of the same vectors.
+        # Density clustering finds nothing but one big cluster in 256 dimensions, so it gets a 10-dimensional UMAP of the same vectors.
         dense = umap.UMAP(n_components=10, n_neighbors=30, min_dist=0.0, metric="cosine", random_state=0).fit_transform(x)
         ks["dbscan"] = describe(dbscan(dense))
-        print(f"{name}: DBSCAN found {len(ks['dbscan']['clusters'])} clusters, "
-              f"{ks['dbscan']['cluster'].count(-1)} panels in none", flush=True)
+        # HDBSCAN needs no distance threshold. Clusters of at least 60 panels mostly span several books;
+        # with smaller ones, caption clusters are often a scene of a single book.
+        ks["hdbscan"] = describe(biggest_first(HDBSCAN(min_cluster_size=60, min_samples=15).fit_predict(dense)))
+        for method in ("dbscan", "hdbscan"):
+            print(f"{name}: {method} found {len(ks[method]['clusters'])} clusters, "
+                  f"{ks[method]['cluster'].count(-1)} panels in none", flush=True)
         data["views"][name] = {"x": q[:, 0].round().astype(int).tolist(), "y": q[:, 1].round().astype(int).tolist(), "ks": ks}
         print(f"{name}: map and clusters for k = {args.k} done", flush=True)
 
